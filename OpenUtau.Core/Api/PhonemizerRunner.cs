@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -32,6 +32,9 @@ namespace OpenUtau.Api {
         private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
         private readonly BlockingCollection<PhonemizerRequest> requests = new BlockingCollection<PhonemizerRequest>();
         private readonly object busyLock = new object();
+        private readonly object idleLock = new object();
+        private readonly ManualResetEventSlim idleEvent = new ManualResetEventSlim(true);
+        private int inFlightCount;
         private Thread thread;
 
         public PhonemizerRunner(TaskScheduler mainScheduler) {
@@ -44,16 +47,42 @@ namespace OpenUtau.Api {
         }
 
         public void Push(PhonemizerRequest request) {
+            lock (idleLock) {
+                inFlightCount++;
+                idleEvent.Reset();
+            }
             requests.Add(request);
+        }
+
+        private void CompleteWork(int count) {
+            if (count <= 0) {
+                return;
+            }
+            lock (idleLock) {
+                inFlightCount -= count;
+                if (inFlightCount <= 0) {
+                    inFlightCount = 0;
+                    idleEvent.Set();
+                }
+            }
         }
 
         void PhonemizerLoop() {
             var parts = new HashSet<UVoicePart>();
             var toRun = new List<PhonemizerRequest>();
             while (!shutdown.IsCancellationRequested) {
+                PhonemizerRequest first;
+                try {
+                    first = requests.Take(shutdown.Token);
+                } catch (OperationCanceledException) {
+                    break;
+                }
+                int drainedCount = 1;
                 lock (busyLock) {
+                    toRun.Add(first);
                     while (requests.TryTake(out var request)) {
                         toRun.Add(request);
+                        drainedCount++;
                     }
                     foreach (var request in toRun) {
                         parts.Add(request.part);
@@ -65,10 +94,8 @@ namespace OpenUtau.Api {
                     }
                     parts.Clear();
                     toRun.Clear();
-                    try {
-                        toRun.Add(requests.Take(shutdown.Token));
-                    } catch (OperationCanceledException) { }
                 }
+                CompleteWork(drainedCount);
             }
         }
 
@@ -103,16 +130,24 @@ namespace OpenUtau.Api {
         }
 
         void SendResponse(PhonemizerResponse response) {
+            lock (idleLock) {
+                inFlightCount++;
+                idleEvent.Reset();
+            }
             Task.Factory.StartNew(_ => {
-                if (DocManager.Inst.Project.parts.Contains(response.part)) {
-                    response.part.SetPhonemizerResponse(response);
+                try {
+                    if (DocManager.Inst.Project.parts.Contains(response.part)) {
+                        response.part.SetPhonemizerResponse(response);
+                    }
+                    DocManager.Inst.Project.Validate(new ValidateOptions {
+                        SkipTiming = true,
+                        Part = response.part,
+                        SkipPhonemizer = true,
+                    });
+                    DocManager.Inst.ExecuteCmd(new PhonemizedNotification(response.part));
+                } finally {
+                    CompleteWork(1);
                 }
-                DocManager.Inst.Project.Validate(new ValidateOptions {
-                    SkipTiming = true,
-                    Part = response.part,
-                    SkipPhonemizer = true,
-                });
-                DocManager.Inst.ExecuteCmd(new PhonemizedNotification(response.part));
             }, null, CancellationToken.None, TaskCreationOptions.None, mainScheduler);
         }
 
@@ -234,17 +269,13 @@ namespace OpenUtau.Api {
         }
 
         /// <summary>
-        /// Wait already queued phonemizer requests to finish.
-        /// Should only be used in command line mode.
+        /// Wait already queued phonemizer requests (and their UI response callbacks) to finish.
+        /// Should only be used off the UI thread or while pumping the main scheduler.
         /// </summary>
         public void WaitFinish() {
-            while (true) {
-                lock (busyLock) {
-                    if (requests.Count == 0) {
-                        return;
-                    }
-                }
-            }
+            try {
+                idleEvent.Wait(shutdown.Token);
+            } catch (OperationCanceledException) { }
         }
 
         public void Dispose() {
@@ -252,6 +283,7 @@ namespace OpenUtau.Api {
                 return;
             }
             shutdown.Cancel();
+            idleEvent.Set();
             if (thread != null) {
                 while (thread.IsAlive) {
                     Thread.Sleep(100);
@@ -259,6 +291,7 @@ namespace OpenUtau.Api {
                 thread = null;
             }
             requests.Dispose();
+            idleEvent.Dispose();
         }
     }
 }

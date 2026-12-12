@@ -144,16 +144,26 @@ namespace OpenUtau.Core.DiffSinger
             // Load dictionary from singer folder.
             G2pDictionary.Builder g2pBuilder = new G2pDictionary.Builder();
             bool dictFound = false;
-            foreach(var dictionaryName in dictionaryNames){
-                string dictionaryPath = Path.Combine(rootPath, dictionaryName);
-                if (File.Exists(dictionaryPath)) {
-                    try {
-                        g2pBuilder.Load(File.ReadAllText(dictionaryPath)).Build();
-                    } catch (Exception e) {
-                        Log.Error(e, $"Failed to load {dictionaryPath}");
-                        throw;
+            var searchRoots = new List<string> { rootPath };
+            var parentDir = Directory.GetParent(rootPath)?.FullName;
+            if (!string.IsNullOrEmpty(parentDir)) {
+                searchRoots.Add(parentDir);
+            }
+            foreach (var dir in searchRoots) {
+                foreach (var dictionaryName in dictionaryNames) {
+                    string dictionaryPath = Path.Combine(dir, dictionaryName);
+                    if (File.Exists(dictionaryPath)) {
+                        try {
+                            g2pBuilder.Load(File.ReadAllText(dictionaryPath)).Build();
+                        } catch (Exception e) {
+                            Log.Error(e, $"Failed to load {dictionaryPath}");
+                            throw;
+                        }
+                        dictFound = true;
+                        break;
                     }
-                    dictFound = true;
+                }
+                if (dictFound) {
                     break;
                 }
             }

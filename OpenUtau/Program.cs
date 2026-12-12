@@ -22,6 +22,10 @@ namespace OpenUtau.App {
         public static void Main(string[] args) {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             InitLogging();
+            if (args.Length > 0 && string.Equals(args[0], "--cli", StringComparison.OrdinalIgnoreCase)) {
+                Environment.ExitCode = OpenUtau.Core.Automation.OpenUtauHeadlessCli.Run(args.Skip(1).ToArray());
+                return;
+            }
             string processName = Process.GetCurrentProcess().ProcessName;
             if (processName != "dotnet") {
                 var exists = Process.GetProcessesByName(processName).Count() > 1;

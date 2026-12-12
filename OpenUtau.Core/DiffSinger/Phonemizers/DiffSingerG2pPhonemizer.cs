@@ -53,26 +53,36 @@ namespace OpenUtau.Core.DiffSinger
             G2pDictionary.Builder g2pBuilder = new G2pDictionary.Builder();
             var replacements = new Dictionary<string,string>();
             bool dictFound = false;
-            foreach(var dictionaryName in dictionaryNames){
-                string dictionaryPath = Path.Combine(rootPath, dictionaryName);
-                if (File.Exists(dictionaryPath)) {
-                    try {
-                        string dictText = File.ReadAllText(dictionaryPath);
-                        var dictData = Yaml.DefaultDeserializer.Deserialize<DiffSingerG2pDictionaryData>(dictText);
-                        g2pBuilder.Load(dictData);
-                        replacements = dictData.replacementsDict();
-                        // Collect all symbols from the dictionary and add them to phonemeSymbols
-                        if (dictData.symbols != null) {
-                            foreach (var symbol in dictData.symbols) {
-                                phonemeSymbols[symbol.symbol.Trim()] = true;
+            var searchRoots = new List<string> { rootPath };
+            var parentDir = Directory.GetParent(rootPath)?.FullName;
+            if (!string.IsNullOrEmpty(parentDir)) {
+                searchRoots.Add(parentDir);
+            }
+            foreach (var dir in searchRoots) {
+                foreach (var dictionaryName in dictionaryNames) {
+                    string dictionaryPath = Path.Combine(dir, dictionaryName);
+                    if (File.Exists(dictionaryPath)) {
+                        try {
+                            string dictText = File.ReadAllText(dictionaryPath);
+                            var dictData = Yaml.DefaultDeserializer.Deserialize<DiffSingerG2pDictionaryData>(dictText);
+                            g2pBuilder.Load(dictData);
+                            replacements = dictData.replacementsDict();
+                            // Collect all symbols from the dictionary and add them to phonemeSymbols
+                            if (dictData.symbols != null) {
+                                foreach (var symbol in dictData.symbols) {
+                                    phonemeSymbols[symbol.symbol.Trim()] = true;
+                                }
                             }
+                            Log.Information("Loaded symbols: " + string.Join(", ", phonemeSymbols.Keys));
+                        } catch (Exception e) {
+                            Log.Error(e, $"Failed to load {dictionaryPath}");
+                            throw new Exception($"Failed to load {dictionaryPath}", e);
                         }
-                        Log.Information("Loaded symbols: " + string.Join(", ", phonemeSymbols.Keys));
-                    } catch (Exception e) {
-                        Log.Error(e, $"Failed to load {dictionaryPath}");
-                        throw new Exception($"Failed to load {dictionaryPath}", e);
+                        dictFound = true;
+                        break;
                     }
-                    dictFound = true;
+                }
+                if (dictFound) {
                     break;
                 }
             }

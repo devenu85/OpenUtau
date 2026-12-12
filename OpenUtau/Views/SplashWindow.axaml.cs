@@ -61,6 +61,7 @@ namespace OpenUtau.App.Views {
                 DocManager.Inst.Initialize(mainThread, mainScheduler);
                 DocManager.Inst.PostOnUIThread = action => Avalonia.Threading.Dispatcher.UIThread.Post(action);
                 SingerManager.Inst.Initialize();
+                OpenUtau.Core.Automation.OpenUtauMcpBridge.Inst.Start();
                 Log.Information("Initialized OpenUtau.");
                 InitAudio();
             }).ContinueWith(t => {

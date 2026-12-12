@@ -1,0 +1,17 @@
+[project]
+name = "openutau-mcp"
+version = "0.1.0"
+description = "Model Context Protocol (MCP) server for devenu85/OpenUtau (DiffSinger, Sanskrit/Indic G2P, USTX authoring, live bridge & headless rendering)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.2.0",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+openutau-mcp = "server:main"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"

@@ -1,0 +1,176 @@
+name: Windows x64 Build & Release (devenu85/OpenUtau)
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'mcp_server/**'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        type: choice
+        default: alpha
+        options:
+          - alpha
+          - beta
+          - stable
+      version:
+        description: "Version X.Y.Z (only for beta/stable; ignored for alpha)"
+        type: string
+        default: ""
+      publish_release:
+        description: "Publish GitHub Release (with appcast XML for auto-updater)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: win-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  next-version:
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.nv.outputs.channel }}
+      version: ${{ steps.nv.outputs.version }}
+      tag: ${{ steps.nv.outputs.tag }}
+      name: ${{ steps.nv.outputs.name }}
+      publish: ${{ steps.nv.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - id: nv
+        env:
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'alpha' }}
+          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release || 'true' }}
+        run: |
+          set -eu
+          if [ "$CHANNEL" = "alpha" ]; then
+            git ls-remote --tags origin > tags.txt
+            version=$(python3 .github/scripts/next-version.py < tags.txt)
+            tag="$version-alpha"
+            name="OpenUtau $version Alpha (MCP + Indic)"
+          else
+            version="$VERSION"
+            if [ "$CHANNEL" = "beta" ]; then
+              tag="$version-beta"
+              name="OpenUtau $version Beta (MCP + Indic)"
+            else
+              tag="$version"
+              name="OpenUtau $version (MCP + Indic)"
+            fi
+          fi
+          {
+            echo "channel=$CHANNEL"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "name=$name"
+            echo "publish=$PUBLISH"
+          } >> "$GITHUB_OUTPUT"
+
+  build-win-x64:
+    needs: next-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+            10.0.x
+      - uses: repolevedavaj/install-nsis@v1
+        with:
+          nsis-version: '3.11'
+      - uses: justalemon/VersionPatcher@v0.7.1
+        with:
+          version: ${{ needs.next-version.outputs.version }}
+          csproj-files: "OpenUtau/*.csproj"
+
+      - name: Run Unit Tests
+        run: dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj
+
+      - name: Restore (win-x64 DirectML)
+        run: dotnet restore OpenUtau -r win-x64 -p:OnnxRuntimeProvider=DirectML
+
+      - name: Publish (win-x64 DirectML)
+        run: dotnet publish OpenUtau -c Release -r win-x64 --self-contained true -p:OnnxRuntimeProvider=DirectML -o bin/win-x64/
+
+      - name: Write release channel info
+        shell: pwsh
+        run: "@{Channel='${{ needs.next-version.outputs.channel }}'} | ConvertTo-Json > bin/win-x64/prefs-default.json"
+
+      - name: Bundle DirectML.dll
+        shell: cmd
+        run: |
+          curl -L https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4 -o Microsoft.AI.DirectML.nupkg
+          mkdir Microsoft.AI.DirectML
+          tar -xf Microsoft.AI.DirectML.nupkg -C Microsoft.AI.DirectML
+          copy /y Microsoft.AI.DirectML\bin\x64-win\DirectML.dll bin\win-x64\
+
+      - name: Create Portable Zip
+        run: |
+          cd bin/win-x64
+          7z a ../../OpenUtau-win-x64.zip *
+
+      - name: Get VC Redist
+        run: curl -L https://aka.ms/vs/17/release/vc_redist.x64.exe -o vc_redist.x64.exe
+
+      - name: Create Windows Installer
+        uses: joncloud/makensis-action@v4.1
+        with:
+          script-file: OpenUtau.nsi
+          arguments: "-DPRODUCT_VERSION=${{ needs.next-version.outputs.version }} -DARCH=x64 -DBUILD_DIR=bin/win-x64 -DOUTPUT_NAME=OpenUtau-win-x64.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenUtau-win-x64.zip
+          path: OpenUtau-win-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenUtau-win-x64.exe
+          path: OpenUtau-win-x64.exe
+
+  release:
+    needs: [next-version, build-win-x64]
+    if: needs.next-version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenUtau-win-x64.zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenUtau-win-x64.exe
+
+      - name: Generate Appcast XMLs for deveneu85/OpenUtau auto-updater
+        run: |
+          python3 appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=windows -r=win-x64 -f=OpenUtau-win-x64.zip
+          python3 appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=windows -r=win-x64-installer -f=OpenUtau-win-x64.exe
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.next-version.outputs.tag }}
+          name: ${{ needs.next-version.outputs.name }}
+          prerelease: ${{ needs.next-version.outputs.channel != 'stable' }}
+          draft: false
+          files: |
+            appcast.*.xml
+            OpenUtau-win-x64.zip
+            OpenUtau-win-x64.exe
+          body: |
+            ## deveneu85/OpenUtau Build (MCP Bridge + Headless CLI + Native Sanskrit `[DIFFS SA]`)
+            - **Built-in Localhost MCP Automation Bridge** (`http://127.0.0.1:42420`)
+            - **Headless CLI** (`OpenUtau.exe --cli status | list-singers | list-vocoders | render --in song.ustx --out vocal.wav`)
+            - **Native Sanskrit / Awadhi / Hindi Phonemizer** (`DIFFS SA`) + parent-folder `dsdict.yaml` fallback
+            - **Self-hosted Auto-Updater** checking `devenu85/OpenUtau` releases directly.

@@ -77,9 +77,18 @@ namespace OpenUtau.Core.DiffSinger
         }
 
         protected IG2p LoadG2p(string rootPath) {
-            // Load dictionary from singer folder.
+            // Load dictionary from dspitch folder, falling back to parent singer folder.
             string file = Path.Combine(rootPath, "dsdict.yaml");
-            if(!File.Exists(file)){
+            if (!File.Exists(file)) {
+                var parentDir = Directory.GetParent(rootPath)?.FullName;
+                if (!string.IsNullOrEmpty(parentDir)) {
+                    string parentFile = Path.Combine(parentDir, "dsdict.yaml");
+                    if (File.Exists(parentFile)) {
+                        file = parentFile;
+                    }
+                }
+            }
+            if (!File.Exists(file)) {
                 throw new Exception($"File not found: {file}");
             }
             try {

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -237,7 +237,6 @@ namespace OpenUtau.Core {
 
     public class PlaybackManager : SingletonBase<PlaybackManager>, ICmdSubscriber {
         private PlaybackManager() {
-            DocManager.Inst.AddSubscriber(this);
             try {
                 Directory.CreateDirectory(PathManager.Inst.CachePath);
                 RenderEngine.ReleaseSourceTemp();
@@ -249,6 +248,7 @@ namespace OpenUtau.Core {
             metronomeEngine = new MetronomeEngine();
             metronomeEngine.SetEnabled(Preferences.Default.Metronome);
             editingMix = new MasterAdapter(toneGenerator);
+            DocManager.Inst.AddSubscriber(this);
         }
 
         public readonly ToneGenerator toneGenerator;
@@ -428,11 +428,11 @@ namespace OpenUtau.Core {
         }
 
         public void StopPlayback() {
-            AudioOutput.Stop();
+            AudioOutput?.Stop();
             StartingToPlay = false;
             masterMix = null;
             PlayingMaster = false;
-            metronomeEngine.Stop();
+            metronomeEngine?.Stop();
             playbackRangeEndTick = -1;
             playbackEndTick = -1;
             playbackMix = null;
