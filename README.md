@@ -10,8 +10,10 @@ OpenUtau is a free, open-source editor made for the UTAU community.
 
 ## Getting started
 
-[![Download](https://img.shields.io/static/v1?style=for-the-badge&logo=github&label=download&message=windows-x64&labelColor=FF347C&color=4ea6ea)](https://github.com/devenu85/OpenUtau/releases/latest/download/OpenUtau-win-x64.zip)</br>
-[![Download](https://img.shields.io/static/v1?style=for-the-badge&logo=github&label=download&message=linux-x64&labelColor=FF347C&color=4ea6ea)](https://github.com/devenu85/OpenUtau/releases/latest/download/OpenUtau-linux-x64.tar.gz)
+- [Windows x64 portable ZIP](https://github.com/devenu85/OpenUtau/releases/download/0.1.577.19-alpha/OpenUtau-win-x64.zip)
+- [Windows x64 installer](https://github.com/devenu85/OpenUtau/releases/download/0.1.577.19-alpha/OpenUtau-win-x64.exe)
+
+[0.1.577.19-alpha release notes](https://github.com/devenu85/OpenUtau/releases/tag/0.1.577.19-alpha) | [All releases](https://github.com/devenu85/OpenUtau/releases)
 
 ### SphereVani / MCP Fork Enhancements (`devenu85/OpenUtau`)
 - **Built-in Localhost MCP Automation Bridge (`http://127.0.0.1:42420`)** + **`openutau-mcp`** Python MCP server (`mcp_server/server.py`) for AI agent control.
