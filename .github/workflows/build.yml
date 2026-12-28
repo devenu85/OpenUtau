@@ -50,22 +50,51 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
       - id: check
-        # Scheduled runs skip the build entirely when master hasn't moved
-        # since the last alpha release, so a quiet day publishes nothing.
+        # Scheduled releases ignore root README changes and changes confined to
+        # this schedule guard. Manual dispatch and actual build changes are unaffected.
         if: github.event_name == 'schedule'
         run: |
           latest_tag=$(git tag --list '*-alpha' | sort -V | tail -1)
-          if [ -z "$latest_tag" ]; then
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          else
+          skip=false
+          if [ -n "$latest_tag" ]; then
             last_sha=$(git rev-list -n 1 "$latest_tag")
             head_sha=$(git rev-parse HEAD)
             if [ "$last_sha" = "$head_sha" ]; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "skip=false" >> "$GITHUB_OUTPUT"
+              skip=true
+            elif git merge-base --is-ancestor "$last_sha" "$head_sha" &&
+              git diff --quiet --no-ext-diff --no-renames "$last_sha" "$head_sha" -- . \
+                ':(top,exclude,literal)README.md' \
+                ':(top,exclude,literal).github/workflows/build.yml'; then
+              # The guard itself must not cause a release attempt, but changes
+              # elsewhere in the build workflow must still trigger a build.
+              if python - "$last_sha" "$head_sha" <<'PY'
+          import subprocess
+          import sys
+          path = ".github/workflows/build.yml"
+          start = b"      - id: check\n"
+          end = b"      - id: nv\n"
+
+          def without_guard(commit):
+              workflow = subprocess.check_output(["git", "show", f"{commit}:{path}"])
+              if workflow.count(start) != 1 or workflow.count(end) != 1:
+                  raise ValueError("schedule guard markers not found exactly once")
+              before, guard = workflow.split(start, 1)
+              if end not in guard:
+                  raise ValueError("schedule guard markers are out of order")
+              return before + end + guard.split(end, 1)[1]
+
+          try:
+              sys.exit(0 if without_guard(sys.argv[1]) == without_guard(sys.argv[2]) else 1)
+          except (subprocess.CalledProcessError, ValueError) as error:
+              print(f"Cannot compare schedule guard: {error}", file=sys.stderr)
+              sys.exit(2)
+          PY
+              then
+                skip=true
+              fi
             fi
           fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
       - id: nv
         if: steps.check.outputs.skip != 'true'
         env:
